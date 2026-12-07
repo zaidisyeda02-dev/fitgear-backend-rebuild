@@ -61,18 +61,26 @@ app.post("/api/orders", async (req, res) => {
     const city = String(body.city || "").trim();
     const notes = String(body.notes || "").trim();
     const paymentMethod = String(body.paymentMethod || "Cash on Delivery").trim();
+    const paymentDetail = String(body.paymentDetail || "").trim().slice(0, 100);
     const items = Array.isArray(body.items) ? body.items : [];
     if (customerName.length < 2) return res.status(400).json({ error: "Please enter your name." });
     if (email && !isEmail(email)) return res.status(400).json({ error: "Please enter a valid email address." });
     if (phone.length < 7) return res.status(400).json({ error: "Please enter a phone number." });
     if (address.length < 5) return res.status(400).json({ error: "Please enter an address." });
     if (city.length < 2) return res.status(400).json({ error: "Please enter a city." });
-    if (paymentMethod !== "Cash on Delivery" && paymentMethod !== "Bank Transfer") {
+    const paymentMethods = ["Cash on Delivery", "Debit or Credit Card", "Bank Transfer", "JazzCash", "EasyPaisa"];
+    if (paymentMethods.indexOf(paymentMethod) === -1) {
       return res.status(400).json({ error: "Please choose a payment method." });
+    }
+    if (paymentMethod === "Debit or Credit Card" && !/^\d{4}$/.test(paymentDetail)) {
+      return res.status(400).json({ error: "Please enter the last 4 digits of your card." });
+    }
+    if ((paymentMethod === "Bank Transfer" || paymentMethod === "JazzCash" || paymentMethod === "EasyPaisa") && paymentDetail.length < 3) {
+      return res.status(400).json({ error: "Please enter the payment reference or transaction ID." });
     }
     if (items.length === 0) return res.status(400).json({ error: "Your bag is empty." });
     const saved = await db.placeOrder(
-      { customerName, email, phone, address, city, notes, paymentMethod },
+      { customerName, email, phone, address, city, notes, paymentMethod, paymentDetail },
       items
     );
     res.status(201).json(saved);

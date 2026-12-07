@@ -185,10 +185,15 @@ Never commit `.env`.
    correctly locally, so the tables and the seed were imported
    manually. The cause of the missing startup seed on Hostinger is
    not yet established.
-5. Set the environment variables in the Web App settings: DB_HOST
+5. After a redeploy that changes the schema, apply the migration in
+   `db/migrations/0003_payment_method_detail.sql` in phpMyAdmin
+   against the live database. It adds the payment_detail column the
+   five checkout payment options need. The app also adds the column
+   itself on startup, and fresh installs get it from db/schema.sql.
+6. Set the environment variables in the Web App settings: DB_HOST
    127.0.0.1, DB_PORT 3306, DB_USER, DB_PASSWORD, DB_NAME, and PORT
    if Hostinger asks for it. Never put credentials in the code.
-6. Restart the app, open the live URL and verify every page, a full
+7. Restart the app, open the live URL and verify every page, a full
    order, newsletter, contact, admin setup and sign in, at desktop and
    phone widths, before sending any link.
 
@@ -235,6 +240,85 @@ Never commit `.env`.
   holds 12 products and 0 orders, 0 subscribers, 0 messages and
   0 admins, admin status hasAdmin false. No `.env` is left in the
   project folder.
+
+## Verification, Dec 7 2026 port of canonical v6
+
+- Port source: canonical artifact fitgear v6, via the fitgear-live
+  static copy updated to v6 and exported to
+  `workspace/your_files/fitgear-live/fitgear-live.html`. The v6
+  behaviours and styles were transplanted into the rebuild's
+  existing app.js structure, keeping the real API wiring. Static
+  copy drift was NOT ported: invented hero subtext, "Straight
+  Pricing" and "Simple Shipping" strip items, "Get Training Deals
+  First" newsletter heading, the rewritten About page and the
+  contact Hours card are not in the rebuild. The rebuild keeps its
+  verified v4 copy, and the pre-existing homepage sections from
+  canonical (stats strip, photo category cards, More Gear, We Forge
+  The Best teaser, newsletter on home) were not added, because they
+  are outside the 12-item Dec 7 scope.
+- API check `node scripts/verify.js`: 58 checks, 0 failed,
+  including 8 new payment checks: COD, card last 4 digits only,
+  bank transfer reference, JazzCash transaction ID, EasyPaisa
+  transaction ID, unknown method rejected, card without 4 digits
+  rejected, wallet without a transaction ID rejected. The
+  initDb migration was proven against an old-schema database:
+  payment_detail appeared on startup and the 12 products seeded.
+- DOM execution check `node scripts/dom-check.js` (jsdom, real
+  app.js against the running server): 70 checks, 0 failed,
+  including burger icon only, bag icon plus BAG, no Admin Panel
+  link in the storefront, account dropdown guest info, footer By
+  Interlinkz link to https://interlinkz.com, title click to the
+  Volt detail, BACK TO visible, mobile Category dropdown filters
+  Cardio 4 of 12, the search battery, all 5 payment options with
+  detail fields, JazzCash confirmation shows the transaction ID,
+  card confirmation shows "Card ending 1234", and the "Added to
+  bag" toast text.
+- Real rendered browser check `node scripts/browser-check.js`
+  (Chrome for Testing 158 over CDP, 8 pages at 390px, 360px and
+  1280px, plus a 390px reduced-motion run): 32 page checks,
+  0 failed in the first clean run. scrollWidth equals the viewport
+  on every page at all three widths, zero console errors and zero
+  failed requests except Google Fonts, which the sandbox proxy
+  blocks (expected). Reduced-motion run: contentVisible true on
+  all 8 pages, hero and card opacity 1. Screenshots and
+  results.json in `browser-check-2026-12-07/`. The 390px home,
+  360px home, 390px shop and 390px Forge detail screenshots were
+  opened and checked: header one clean line at 390px and 360px,
+  Shop shows only the styled volt Category dropdown on mobile
+  (no chip row), sort is the matching volt dropdown, detail photo
+  is full at natural aspect with BACK TO SHOP visible.
+- One real defect was found and fixed during verification: the
+  Shop category chip row stayed visible on mobile because its
+  inline `display:flex` overrode the stylesheet rule that hides
+  it below 760px. The inline display was removed and the flex
+  layout moved to the stylesheet, so the chip row shows on
+  desktop and the dropdown alone on phones. Re-checked in a
+  fresh browser profile, where the fix shows correctly.
+- Search note: the v4 word-by-word search across name, category,
+  short_line, description and specs is unchanged. Measured counts
+  against the rebuild seed data: plates 1, strength 8, dumbbell 2,
+  treadmill 1, kettlebell 1, bench 1, bike 1, rower 1, barbell 1,
+  rack 1, cardio 4, free weights 4, power 1, spin 1, crossover 1,
+  elliptical 1, adjustable 2, steel 0, motor 0. Canonical v6
+  reports plates 1 and strength 4, which matches a
+  name/category-only search in the canonical builder; the
+  November v4 counts (plates 5, strength 5) were measured against
+  the canonical artifact's richer specs. There is no v6 search
+  regression in the port. The seed data was not enriched, because
+  the port order kept db/seed-products.json as before. The
+  pre-existing gap remains: "steel" and "motor" return 0 results
+  against the generic rebuild seed data, while a product name or
+  category search never returns 0.
+- Live state: the Dec 7 port is NOT live yet. The live site still
+  serves the November build until the GitHub push and Hostinger
+  redeploy are done. After redeploy, apply
+  `db/migrations/0003_payment_method_detail.sql` via phpMyAdmin
+  to add payment_detail to the live orders table, and verify
+  /api/products returns 12, re-importing db/seed.sql if needed.
+- After verification all local test data was cleared: the four
+  local test databases (fitgear_v2a, fitgear_v2b, fitgear_dec7,
+  fitgear_dec7_old) were dropped, local test servers stopped, no
+  `.env` is left in the project folder.
 
 ## Known items
 
