@@ -57,6 +57,18 @@ async function initDb() {
   for (const statement of statements) {
     await getPool().query(statement);
   }
+  /* Migration 0003, 7 December 2026: orders gained payment_detail for
+     the five checkout payment options. Add the column to an existing
+     database if it is missing, so a redeploy over the live database
+     gains it. Fresh installs already get it from db/schema.sql. */
+  const orderCols = await query(
+    "SELECT COLUMN_NAME AS name FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orders'"
+  );
+  if (!orderCols.some((c) => c.name === "payment_detail")) {
+    await getPool().query(
+      "ALTER TABLE orders ADD COLUMN payment_detail VARCHAR(100) NOT NULL DEFAULT '' AFTER payment_method"
+    );
+  }
   const count = await query("SELECT COUNT(*) AS n FROM products");
   if (count[0].n === 0) {
     const seedPath = path.join(__dirname, "..", "db", "seed-products.json");
@@ -158,7 +170,7 @@ async function placeOrder(customer, items) {
     const shipping = shippingFor(subtotal);
     const total = subtotal + shipping;
     const inserted = await conn.execute(
-      "INSERT INTO orders (customer_name, email, phone, address, city, notes, payment_method, subtotal, shipping, total, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'New')",
+      "INSERT INTO orders (customer_name, email, phone, address, city, notes, payment_method, payment_detail, subtotal, shipping, total, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'New')",
       [
         customer.customerName,
         customer.email || "",
@@ -167,6 +179,7 @@ async function placeOrder(customer, items) {
         customer.city,
         customer.notes || "",
         customer.paymentMethod || "Cash on Delivery",
+        customer.paymentDetail || "",
         subtotal,
         shipping,
         total,
@@ -192,7 +205,14 @@ async function placeOrder(customer, items) {
       );
     }
     await conn.commit();
-    return { orderNumber, subtotal, shipping, total };
+    return {
+      orderNumber,
+      subtotal,
+      shipping,
+      total,
+      paymentMethod: customer.paymentMethod || "Cash on Delivery",
+      paymentDetail: customer.paymentDetail || "",
+    };
   } catch (err) {
     await conn.rollback();
     throw err;
@@ -226,7 +246,7 @@ async function getAdminData() {
     "SELECT (SELECT COUNT(*) FROM orders) AS orders, (SELECT COUNT(*) FROM messages) AS messages, (SELECT COUNT(*) FROM subscribers) AS subscribers, (SELECT COALESCE(SUM(total), 0) FROM orders) AS revenue"
   );
   const orders = await query(
-    "SELECT id, order_number, customer_name, email, phone, address, city, notes, payment_method, subtotal, shipping, total, status, created_at FROM orders ORDER BY id DESC"
+    "SELECT id, order_number, customer_name, email, phone, address, city, notes, payment_method, payment_detail, subtotal, shipping, total, status, created_at FROM orders ORDER BY id DESC"
   );
   for (const order of orders) {
     order.items = await query(
