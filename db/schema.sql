@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS orders (
   city VARCHAR(100) NOT NULL,
   notes TEXT NOT NULL DEFAULT '',
   payment_method VARCHAR(40) NOT NULL DEFAULT 'Cash on Delivery',
+  payment_detail VARCHAR(100) NOT NULL DEFAULT '',
   subtotal INT NOT NULL,
   shipping INT NOT NULL,
   total INT NOT NULL,
