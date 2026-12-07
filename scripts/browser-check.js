@@ -9,14 +9,16 @@
    requests, and saves a screenshot per page. It exits non-zero if any
    page overflows or has a console error that is not the expected
    sandbox block of Google Fonts. Screenshots and results.json go to
-   browser-check-2026-11-18/ in the project root. */
+   browser-check-2026-12-07/ in the project root. The reduced-motion
+   viewport run checks content is still fully visible with
+   prefers-reduced-motion on. */
 
 const fs = require("fs");
 const path = require("path");
 
 const BASE = process.env.BASE_URL || "http://127.0.0.1:3005";
 const CDP_PORT = Number(process.env.CDP_PORT || "9222");
-const OUT = path.join(__dirname, "..", "browser-check-2026-11-18");
+const OUT = path.join(__dirname, "..", "browser-check-2026-12-07");
 
 const PAGES = [
   { name: "home", url: "/" },
@@ -31,7 +33,9 @@ const PAGES = [
 
 const VIEWPORTS = [
   { width: 390, height: 844 },
+  { width: 360, height: 780 },
   { width: 1280, height: 800 },
+  { width: 390, height: 844, reducedMotion: true },
 ];
 
 function sleep(ms) {
@@ -147,6 +151,11 @@ async function checkPage(browserWsUrl, page, viewport) {
       deviceScaleFactor: 1,
       mobile: viewport.width < 500,
     }, sessionId);
+    if (viewport.reducedMotion) {
+      await send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+      }, sessionId);
+    }
     await send("Page.navigate", { url: BASE + page.url }, sessionId);
     await waitFor(function () { return loadFired; }, 20000, "page load " + page.url);
     /* The intro overlay closes by itself; wait until it is gone so the
@@ -155,6 +164,22 @@ async function checkPage(browserWsUrl, page, viewport) {
       return await evalJs(sessionId, "!document.querySelector('#intro-overlay')");
     }, 10000, "intro close " + page.url);
     await sleep(500);
+    /* Reduced-motion run: content must still be fully visible, never
+       stuck at opacity 0, after the staggered animations have had
+       time to finish. */
+    result.contentVisible = null;
+    if (viewport.reducedMotion) {
+      await sleep(2000);
+      const vis = await evalJs(sessionId,
+        "({ main: !!document.querySelector('main'), " +
+        "heroOp: (function () { var h = document.querySelector('.hero h1'); return h ? Number(getComputedStyle(h).opacity) : null; })(), " +
+        "cardOp: (function () { var c = document.querySelector('.card'); return c ? Number(getComputedStyle(c).opacity) : null; })(), " +
+        "bodyText: (document.body.innerText || '').length })");
+      result.contentVisible = vis.main && vis.bodyText > 100 &&
+        (vis.heroOp === null || vis.heroOp > 0.9) &&
+        (vis.cardOp === null || vis.cardOp > 0.9);
+      result.visibilityDetail = vis;
+    }
     const measure = await evalJs(sessionId,
       "({ docSW: document.documentElement.scrollWidth, iw: window.innerWidth, " +
       "wide: Array.from(document.querySelectorAll('body *')).filter(function (el) { " +
@@ -177,7 +202,8 @@ async function checkPage(browserWsUrl, page, viewport) {
     await sleep(300);
     const shot = await send("Page.captureScreenshot", { format: "png" }, sessionId);
     if (shot.data) {
-      fs.writeFileSync(path.join(OUT, viewport.width + "-" + page.name + ".png"), Buffer.from(shot.data, "base64"));
+      const tag = viewport.reducedMotion ? "-reduced" : "";
+      fs.writeFileSync(path.join(OUT, viewport.width + tag + "-" + page.name + ".png"), Buffer.from(shot.data, "base64"));
     }
     result.consoleErrors = pageErrors.slice();
     result.failedRequests = failedReqs.slice();
@@ -207,10 +233,12 @@ async function main() {
         results.push(r);
         const realErrors = r.consoleErrors.filter(function (e) { return !isFontBlock(e); });
         const realFailed = r.failedRequests.filter(function (u) { return !isFontBlock(u); });
-        const status = (r.overflow || realErrors.length > 0 || realFailed.length > 0) ? "FAIL" : "PASS";
+        const hiddenContent = viewport.reducedMotion && r.contentVisible === false;
+        const status = (r.overflow || realErrors.length > 0 || realFailed.length > 0 || hiddenContent) ? "FAIL" : "PASS";
         if (status === "FAIL") failures++;
-        console.log(status + "  " + viewport.width + "px " + page.name + " scrollWidth=" + r.scrollWidth + " innerWidth=" + r.innerWidth +
+        console.log(status + "  " + viewport.width + "px" + (viewport.reducedMotion ? " reduced-motion" : "") + " " + page.name + " scrollWidth=" + r.scrollWidth + " innerWidth=" + r.innerWidth +
           " overflow=" + r.overflow + " consoleErrors=" + realErrors.length + " failedReqs(non-font)=" + realFailed.length +
+          (r.contentVisible !== null && r.contentVisible !== undefined ? " contentVisible=" + r.contentVisible : "") +
           (r.overflowingElements.length ? " wide: " + r.overflowingElements.join(" | ") : ""));
         if (realErrors.length) console.log("      errors: " + realErrors.slice(0, 3).join(" ; "));
         if (realFailed.length) console.log("      failed: " + realFailed.slice(0, 3).join(" ; "));

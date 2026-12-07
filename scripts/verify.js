@@ -89,6 +89,36 @@ async function main() {
   });
   check("checkout saves an order", order.status === 201 && order.json && /^FG-\d+$/.test(order.json.orderNumber), order.status + " " + order.text.slice(0, 120));
   check("order total is 58500 + 2 x 18500 = 95500, free shipping", order.json && order.json.total === 95500 && order.json.shipping === 0, "got " + JSON.stringify(order.json));
+  check("Cash on Delivery order returns its payment method", order.json && order.json.paymentMethod === "Cash on Delivery" && order.json.paymentDetail === "");
+
+  const payOrder = async (method, detail) => req("/api/orders", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      customerName: "Verify Test",
+      email: "verify@example.com",
+      phone: "03001234567",
+      address: "1 Test Street",
+      city: "Karachi",
+      paymentMethod: method,
+      paymentDetail: detail,
+      items: [{ productId: "hex-dumbbell-pair-10kg", variant: "Standard", qty: 1 }],
+    }),
+  });
+  const cardOrder = await payOrder("Debit or Credit Card", "1234");
+  check("card order saves last 4 digits only", cardOrder.status === 201 && cardOrder.json && cardOrder.json.paymentMethod === "Debit or Credit Card" && cardOrder.json.paymentDetail === "1234", cardOrder.status + " " + cardOrder.text.slice(0, 120));
+  const bankOrder = await payOrder("Bank Transfer", "REF-98765");
+  check("bank transfer order saves the reference", bankOrder.status === 201 && bankOrder.json && bankOrder.json.paymentMethod === "Bank Transfer" && bankOrder.json.paymentDetail === "REF-98765", bankOrder.status + " " + bankOrder.text.slice(0, 120));
+  const jazzOrder = await payOrder("JazzCash", "JC-556677");
+  check("JazzCash order saves the transaction ID", jazzOrder.status === 201 && jazzOrder.json && jazzOrder.json.paymentMethod === "JazzCash" && jazzOrder.json.paymentDetail === "JC-556677", jazzOrder.status + " " + jazzOrder.text.slice(0, 120));
+  const easyOrder = await payOrder("EasyPaisa", "EP-112233");
+  check("EasyPaisa order saves the transaction ID", easyOrder.status === 201 && easyOrder.json && easyOrder.json.paymentMethod === "EasyPaisa" && easyOrder.json.paymentDetail === "EP-112233", easyOrder.status + " " + easyOrder.text.slice(0, 120));
+  const badMethod = await payOrder("Crypto", "");
+  check("unknown payment method is rejected", badMethod.status === 400, "got " + badMethod.status);
+  const badCard = await payOrder("Debit or Credit Card", "12");
+  check("card order without 4 digits is rejected", badCard.status === 400, "got " + badCard.status);
+  const noTxn = await payOrder("JazzCash", "");
+  check("wallet order without a transaction ID is rejected", noTxn.status === 400, "got " + noTxn.status);
 
   const badOrder = await req("/api/orders", {
     method: "POST",
