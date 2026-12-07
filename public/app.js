@@ -27,6 +27,9 @@ var shopState = { category: "All", search: "", sort: "featured", showAllMatches:
 var productState = { qty: 1 };
 var menuOpen = false;
 var searchOpen = false;
+var accountOpen = false;
+var catOpen = false;
+var lastDetailId = null;
 var headerQuery = "";
 var subscribed = false;
 var contactSent = false;
@@ -36,6 +39,42 @@ var introDone = false;
 /* Shipping, same rule as the server: free at PKR 50,000 or more,
    otherwise PKR 1,500. */
 function shippingFor(subtotal) { return subtotal >= 50000 ? 0 : 1500; }
+
+/* Payment detail label for the confirmation page. Only the last 4
+   digits of a card are ever stored, never the full number. */
+function paymentDetailLabel(method, detail) {
+  if (!detail) return "";
+  if (method === "Debit or Credit Card") return "Card ending " + detail;
+  if (method === "Bank Transfer") return "Reference: " + detail;
+  if (method === "JazzCash" || method === "EasyPaisa") return "Transaction ID: " + detail;
+  return detail;
+}
+
+/* Checkout payment detail panels: card shows the last 4 digits field,
+   bank and wallet options show the reference or transaction ID field
+   with the receiving details marked Not provided yet. */
+function selectedPayment() {
+  var checked = document.querySelector('input[name="payment"]:checked');
+  return checked ? checked.value : "Cash on Delivery";
+}
+function syncPayDetail() {
+  var pay = selectedPayment();
+  var cardPanel = document.getElementById("pay-detail-card");
+  var refPanel = document.getElementById("pay-detail-ref");
+  if (cardPanel) cardPanel.classList.toggle("open", pay === "Debit or Credit Card");
+  var ref = (pay === "Bank Transfer" || pay === "JazzCash" || pay === "EasyPaisa");
+  if (refPanel) refPanel.classList.toggle("open", ref);
+  if (ref) {
+    var receiving = document.getElementById("pay-receiving");
+    var label = document.getElementById("pay-detail-label");
+    var input = document.getElementById("co-pay-detail");
+    var hint = document.getElementById("pay-detail-hint");
+    if (receiving) receiving.textContent = (pay === "Bank Transfer" ? "Bank account details" : pay + " receiving number") + ": Not provided yet. They will be shared on the confirmation call.";
+    if (label) label.textContent = pay === "Bank Transfer" ? "Bank transfer reference" : pay + " transaction ID";
+    if (input) input.placeholder = (pay === "Bank Transfer" ? "Transfer reference" : "Transaction ID") + ", or: To be confirmed on call";
+    if (hint) hint.textContent = "If you have not paid yet, write: To be confirmed on call. The receiving details will be shared on the confirmation call, then you can pay and share the " + (pay === "Bank Transfer" ? "reference." : "transaction ID.");
+  }
+}
 
 /* Routing with pushState, real paths. */
 function parseRoute(pathname) {
@@ -74,6 +113,8 @@ function navigate(r, search) {
   if (r.page === "product") productState = { qty: 1 };
   menuOpen = false;
   searchOpen = false;
+  accountOpen = false;
+  catOpen = false;
   route = r;
   render();
   window.scrollTo({ top: 0 });
@@ -87,6 +128,8 @@ window.addEventListener("popstate", function () {
   if (route.page === "product") productState = { qty: 1 };
   menuOpen = false;
   searchOpen = false;
+  accountOpen = false;
+  catOpen = false;
   render();
   window.scrollTo({ top: 0 });
 });
@@ -115,7 +158,7 @@ function addToCart(product, qty) {
   }
   if (!found) cart.push({ productId: product.id, qty: qty });
   renderHeader();
-  showToast(product.name + " added to your bag.");
+  showToast("Added to bag");
 }
 function setLineQty(productId, qty) {
   if (qty <= 0) { removeLine(productId); return; }
@@ -167,9 +210,10 @@ function searchResults(query) {
 }
 
 /* Product photo. Each product shows its own photo from public/images/,
-   taken from the fitgear-live static export. If a photo fails to load,
-   the dark panel with the product initial and name shows instead. */
-function photoPanel(p, big) {
+   taken from the fitgear-live static export. The photo shows in full,
+   object-fit contain, no crop. If a photo fails to load, the dark
+   panel with the product initial and name shows instead. */
+function photoPanel(p, big, extraClass) {
   var initial = esc(p.name.charAt(0));
   var size = big ? "64px" : "44px";
   var fallback = '<span class="photo-fallback"><span class="photo-mark" style="font-size:' + size + '">' + initial + '</span>' +
@@ -179,7 +223,7 @@ function photoPanel(p, big) {
       fallback.replace('class="photo-fallback"', 'class="photo-fallback" style="display:flex"') + '</div>';
   }
   return '<div class="photo-panel" role="img" aria-label="' + esc(p.name) + '">' +
-    '<img class="photo-img" src="' + esc(p.img) + '" alt="' + esc(p.name) + '" loading="lazy" onerror="this.style.display=\'none\';var f=this.parentNode.querySelector(\'.photo-fallback\');if(f){f.style.display=\'flex\';}" />' +
+    '<img class="photo-img' + (extraClass ? ' ' + extraClass : '') + '" src="' + esc(p.img) + '" alt="' + esc(p.name) + '" loading="lazy" onerror="this.style.display=\'none\';var f=this.parentNode.querySelector(\'.photo-fallback\');if(f){f.style.display=\'flex\';}" />' +
     fallback + '</div>';
 }
 
@@ -190,7 +234,7 @@ function productCard(p) {
       photoPanel(p, false) +
     '</button>' +
     '<div class="card-body">' +
-      '<h3 class="card-name">' + esc(p.name) + '</h3>' +
+      '<h3 class="card-name"><button type="button" class="title-btn" data-nav-product="' + p.id + '" aria-label="View details of ' + esc(p.name) + '">' + esc(p.name) + '</button></h3>' +
       '<p class="card-cat">' + esc(p.category) + '</p>' +
       '<p class="card-price">' + formatPrice(p.price) + '</p>' +
       tag +
@@ -227,12 +271,12 @@ function homePage() {
     '</section>' +
     '<section class="container" style="padding-top:3rem">' +
       '<div style="text-align:center"><h2 class="font-display" style="font-size:30px;font-weight:600;letter-spacing:0.08em;margin:0;text-transform:uppercase">Featured Equipment</h2><div class="volt-rule"></div></div>' +
-      '<div class="grid-featured">' + featured + '</div>' +
+      '<div class="grid-featured fg-stagger">' + featured + '</div>' +
       '<div style="margin-top:1.75rem;text-align:center"><button type="button" class="btn-outline" data-nav="shop">View All Products</button></div>' +
     '</section>' +
     '<section class="container" style="padding-top:3.5rem">' +
       '<div style="text-align:center"><h2 class="font-display" style="font-size:30px;font-weight:600;letter-spacing:0.08em;margin:0;text-transform:uppercase">Shop by Category</h2><div class="volt-rule"></div></div>' +
-      '<div class="grid-cats">' + catCards + '</div>' +
+      '<div class="grid-cats fg-stagger">' + catCards + '</div>' +
     '</section></main>';
 }
 
@@ -250,6 +294,9 @@ function shopPage() {
   var chips = ["All"].concat(CATEGORIES).map(function (c) {
     return '<button type="button" class="radio-chip' + (shopState.category === c && !shopState.showAllMatches ? " active" : "") + '" data-category="' + c + '" aria-pressed="' + (shopState.category === c) + '">' + c + '</button>';
   }).join("");
+  var catOptions = ["All"].concat(CATEGORIES).map(function (c) {
+    return '<option value="' + c + '"' + (shopState.category === c && !shopState.showAllMatches ? " selected" : "") + '>' + (c === "All" ? "All Categories" : c) + '</option>';
+  }).join("");
   var body;
   if (sorted.length === 0) {
     body = '<div class="panel" style="padding:3rem 1.5rem;text-align:center">' +
@@ -258,17 +305,19 @@ function shopPage() {
       '<button type="button" class="btn-primary" style="margin-top:1rem;padding:0.625rem 1.5rem;font-size:12px" id="show-all-cats">Show matches in all categories</button>' +
       '<button type="button" class="btn-outline" style="margin-top:1rem;margin-left:0.5rem;padding:0.625rem 1.5rem;font-size:12px" id="show-all-empty">Show All</button></div>';
   } else {
-    body = '<div class="grid-shop">' + sorted.map(productCard).join("") + '</div>';
+    body = '<div class="grid-shop fg-stagger">' + sorted.map(productCard).join("") + '</div>';
   }
   return '<main class="container" style="padding-top:2rem">' +
     '<h1 class="font-display" style="font-size:36px;font-weight:600;letter-spacing:0.08em;text-align:center;margin:0;text-transform:uppercase">Shop</h1>' +
     '<p style="margin:0.5rem 0 0;text-align:center;font-size:15px;color:var(--dim)">Strength, cardio and free weights, all in one place.</p>' +
     '<div style="margin-top:1.5rem"><label for="shop-search" class="field-label">Search</label>' +
       '<input id="shop-search" type="search" class="field-input" placeholder="Search dumbbells, treadmill, plates" value="' + esc(q) + '" aria-label="Search products" /></div>' +
-    '<div style="margin-top:1rem;display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center">' + chips + '</div>' +
+    '<div class="filters" style="margin-top:1rem">' + chips + '</div>' +
+    '<div class="cat-select-wrap" style="margin-top:1rem"><label for="cat-sel">Category</label>' +
+      '<select id="cat-sel" class="fg-select" aria-label="Category">' + catOptions + '</select></div>' +
     '<div style="margin-top:1rem;display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;justify-content:space-between">' +
       '<p style="margin:0;font-size:14px;color:var(--dim)" role="status">' + esc(status) + '</p>' +
-      '<label style="font-size:13px;color:var(--dim)">Sort <select id="sort-select" class="field-input" style="width:auto;display:inline-block;margin-top:0" aria-label="Sort products">' +
+      '<label style="font-size:13px;color:var(--dim)">Sort <select id="sort-select" class="fg-select" style="width:auto;display:inline-block;margin-top:0" aria-label="Sort products">' +
         '<option value="featured"' + (shopState.sort === "featured" ? " selected" : "") + '>Featured</option>' +
         '<option value="price-asc"' + (shopState.sort === "price-asc" ? " selected" : "") + '>Price, low to high</option>' +
         '<option value="price-desc"' + (shopState.sort === "price-desc" ? " selected" : "") + '>Price, high to low</option>' +
@@ -286,10 +335,15 @@ function productPage(p) {
   if (related.length > 0) {
     relatedHtml = '<section style="margin-top:3.5rem">' +
       '<h2 class="font-display" style="font-size:30px;font-weight:600;letter-spacing:0.06em;margin:0;text-transform:uppercase">You may also need</h2><div class="volt-rule-left"></div>' +
-      '<div class="grid-related">' + related.map(productCard).join("") + '</div></section>';
+      '<div class="grid-related fg-stagger">' + related.map(productCard).join("") + '</div></section>';
   }
+  /* The detail photo crossfades only when a different product is
+     opened, not on every quantity change. */
+  var crossfade = lastDetailId !== p.id ? "fg-crossfade" : "";
+  lastDetailId = p.id;
   return '<main class="container" style="padding-top:1.5rem">' +
-    '<nav aria-label="Breadcrumb" style="font-size:13px;color:var(--dim)">' +
+    '<button type="button" class="back-btn" data-nav-shop-cat="' + p.category + '" aria-label="Back to Shop">&#8592; Back to Shop</button>' +
+    '<nav aria-label="Breadcrumb" style="font-size:13px;color:var(--dim);margin-top:1rem">' +
       '<button type="button" style="padding:0.25rem 0;min-height:2rem" data-nav="home">Home</button>' +
       '<span aria-hidden="true"> / </span>' +
       '<button type="button" style="padding:0.25rem 0;min-height:2rem" data-nav-shop-cat="' + p.category + '">' + p.category + '</button>' +
@@ -297,7 +351,7 @@ function productPage(p) {
     '</nav>' +
     '<button type="button" data-nav-shop-cat="' + p.category + '" style="margin-top:0.25rem;padding:0.25rem 0;font-size:13px;letter-spacing:0.14em;text-transform:uppercase;color:var(--volt);text-decoration:underline;text-underline-offset:4px">Back to ' + p.category + '</button>' +
     '<div class="split-2-top" style="margin-top:1rem;align-items:start">' +
-      '<div>' + photoPanel(p, true) + '</div>' +
+      '<div class="detail-photo-wrap">' + photoPanel(p, true, crossfade) + '</div>' +
       '<div>' +
         '<h1 class="font-display" style="font-size:36px;font-weight:600;line-height:1.15;margin:0">' + esc(p.name) + '</h1>' +
         '<p style="margin:0.25rem 0 0;font-size:13px;letter-spacing:0.18em;text-transform:uppercase;color:var(--dim)">' + p.category + '</p>' +
@@ -341,7 +395,7 @@ function cartPage() {
       '<div class="cart-thumb" aria-hidden="true">' + thumb + '</div>' +
       '<div style="min-width:0;flex:1">' +
         '<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:0.75rem">' +
-          '<div><h2 class="font-display" style="font-size:19px;font-weight:600;line-height:1.3;margin:0">' + esc(l.product.name) + '</h2>' +
+          '<div><h2 class="font-display" style="font-size:19px;font-weight:600;line-height:1.3;margin:0"><button type="button" class="title-btn" data-nav-product="' + l.productId + '" aria-label="View details of ' + esc(l.product.name) + '">' + esc(l.product.name) + '</button></h2>' +
           '<p style="margin:0.125rem 0 0;font-size:12px;letter-spacing:0.14em;text-transform:uppercase;color:var(--dim)">' + l.product.category + '</p></div>' +
           '<button type="button" data-remove="' + l.productId + '" aria-label="Remove ' + esc(l.product.name) + ' from cart" style="padding:0.25rem 0.5rem;font-size:20px;line-height:1;color:var(--dim);min-width:2.5rem;min-height:2.5rem">x</button>' +
         '</div>' +
@@ -383,7 +437,7 @@ function checkoutPage() {
   var shipping = shippingFor(subtotal);
   var total = subtotal + shipping;
   var summary = lines.map(function (l) {
-    return '<li style="display:flex;align-items:flex-start;justify-content:space-between;gap:0.75rem;font-size:14px;margin-top:0.75rem"><span>' + esc(l.product.name) +
+    return '<li style="display:flex;align-items:flex-start;justify-content:space-between;gap:0.75rem;font-size:14px;margin-top:0.75rem"><span><button type="button" class="title-btn" data-nav-product="' + l.productId + '" aria-label="View details of ' + esc(l.product.name) + '">' + esc(l.product.name) + '</button>' +
       '<span style="display:block;font-size:12px;color:var(--dim)">Qty ' + l.qty + '</span></span>' +
       '<span style="font-weight:500">' + formatPrice(l.product.price * l.qty) + '</span></li>';
   }).join("");
@@ -399,8 +453,24 @@ function checkoutPage() {
         '<div style="margin-top:1rem"><label for="co-city" class="field-label">City</label><input id="co-city" aria-label="City" class="field-input" required autocomplete="address-level2" /></div>' +
         '<div style="margin-top:1rem"><label for="co-notes" class="field-label">Order notes, optional</label><input id="co-notes" aria-label="Order notes, optional" class="field-input" /></div>' +
         '<div style="margin-top:1rem"><span class="field-label">Payment method</span>' +
-          '<label style="display:block;margin-top:0.5rem;font-size:14px"><input type="radio" name="payment" value="Cash on Delivery" checked /> Cash on Delivery</label>' +
-          '<label style="display:block;margin-top:0.5rem;font-size:14px"><input type="radio" name="payment" value="Bank Transfer" /> Bank Transfer</label></div>' +
+          '<div class="pay-opts" style="margin-top:0.5rem">' +
+            '<label class="pay-opt"><input type="radio" name="payment" value="Cash on Delivery" checked /> <span class="pay-text">Cash on Delivery<span class="pay-hint">Pay cash when your order arrives.</span></span></label>' +
+            '<label class="pay-opt"><input type="radio" name="payment" value="Debit or Credit Card" /> <span class="pay-text">Debit or Credit Card<span class="pay-hint">Enter only the last 4 digits of your card.</span></span></label>' +
+            '<label class="pay-opt"><input type="radio" name="payment" value="Bank Transfer" /> <span class="pay-text">Bank Transfer<span class="pay-hint">Add your transfer reference below.</span></span></label>' +
+            '<label class="pay-opt"><input type="radio" name="payment" value="JazzCash" /> <span class="pay-text">JazzCash<span class="pay-hint">Add your JazzCash transaction ID below.</span></span></label>' +
+            '<label class="pay-opt"><input type="radio" name="payment" value="EasyPaisa" /> <span class="pay-text">EasyPaisa<span class="pay-hint">Add your EasyPaisa transaction ID below.</span></span></label>' +
+          '</div>' +
+          '<div class="pay-detail" id="pay-detail-card">' +
+            '<label for="co-card-last4">Card last 4 digits</label>' +
+            '<input id="co-card-last4" type="text" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="Last 4 digits only" />' +
+            '<p class="hint">For your safety, never enter the full card number here. Only the last 4 digits are noted with your order.</p>' +
+          '</div>' +
+          '<div class="pay-detail" id="pay-detail-ref">' +
+            '<p id="pay-receiving">Receiving details: Not provided yet. They will be shared on the confirmation call.</p>' +
+            '<label for="co-pay-detail" id="pay-detail-label">Payment reference</label>' +
+            '<input id="co-pay-detail" type="text" autocomplete="off" placeholder="Reference, or: To be confirmed on call" />' +
+            '<p class="hint" id="pay-detail-hint">If you have not paid yet, write: To be confirmed on call.</p>' +
+          '</div></div>' +
         '<p id="co-error" class="form-error" role="alert" style="margin:1rem 0 0;display:none"></p>' +
       '</section>' +
       '<aside aria-label="Order summary" class="panel" style="padding:1.5rem 1.25rem;height:fit-content">' +
@@ -409,7 +479,7 @@ function checkoutPage() {
         '<div style="margin-top:1rem;border-top:1px solid var(--border);padding-top:0.75rem;display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--dim)"><span>Subtotal</span><span>' + formatPrice(subtotal) + '</span></div>' +
         '<div style="margin-top:0.5rem;display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--dim)"><span>Delivery</span><span>' + (shipping === 0 ? "Free" : formatPrice(shipping)) + '</span></div>' +
         '<div style="margin-top:0.5rem;display:flex;align-items:center;justify-content:space-between;font-size:17px"><span style="letter-spacing:0.06em">Total</span><span style="font-weight:700;color:var(--volt)">' + formatPrice(total) + '</span></div>' +
-        '<p style="margin:0.5rem 0 0;font-size:13px;color:var(--dim)">Cash on delivery. Pay when your order arrives.</p>' +
+        '<p style="margin:0.5rem 0 0;font-size:13px;color:var(--dim)">Your payment method is saved with your order and shown on the confirmation.</p>' +
         '<button type="submit" class="btn-primary btn-block" style="margin-top:1.25rem;padding:0.875rem 2rem">Place Order</button>' +
       '</aside>' +
     '</form></main>';
@@ -420,6 +490,8 @@ function confirmationPage() {
   if (lastOrder) {
     inner = '<p style="margin:0.75rem 0 0;font-size:15px;color:var(--dim)">Your order number is <span style="font-weight:600;color:var(--text)">' + esc(lastOrder.orderNumber) + '</span>.</p>' +
       '<p style="margin:0.25rem 0 0;font-size:15px;color:var(--dim)">Total to pay on delivery: <span style="font-weight:600;color:var(--text)">' + formatPrice(lastOrder.total) + '</span></p>' +
+      '<p style="margin:0.75rem 0 0;font-size:15px;color:var(--dim)">Payment: <span style="font-weight:600;color:var(--text)">' + esc(lastOrder.paymentMethod || "Cash on Delivery") + '</span>' +
+      (lastOrder.paymentDetail ? ' <span style="font-weight:600;color:var(--text)">(' + esc(paymentDetailLabel(lastOrder.paymentMethod, lastOrder.paymentDetail)) + ')</span>' : '') + '</p>' +
       '<p style="margin:0.75rem 0 0;font-size:14px;line-height:1.6;color:var(--dim)">We will call your phone number to confirm before dispatch. Please keep your order number safe for any questions.</p>';
   } else {
     inner = '<p style="margin:0.75rem 0 0;font-size:15px;color:var(--dim)">There is no recent order to show. If you just placed one and this page reloaded, your order is still confirmed on this visit.</p>';
@@ -490,15 +562,33 @@ function contactPage() {
 }
 
 /* Header and footer */
+/* Header, Dec 7: one clean line on phones, hamburger icon only, no
+   word menu, FITGEAR logo with lightning mark, Search, Account and
+   BAG with a shopping bag icon and count badge. The Admin Panel link
+   is gone from the storefront; the account icon opens a guest
+   account dropdown. Desktop header keeps Shop, Categories, About
+   and Contact. */
+function svgIcon(kind) {
+  if (kind === "burger") return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>';
+  if (kind === "search") return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>';
+  if (kind === "account") return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>';
+  if (kind === "bag") return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 8h14l-1.2 12.2a1 1 0 0 1-1 .8H7.2a1 1 0 0 1-1-.8L5 8z"/><path d="M8.5 10V6.5a3.5 3.5 0 0 1 7 0V10"/></svg>';
+  return "";
+}
+
 function headerHtml() {
   var count = cartCount();
   var catLinks = CATEGORIES.map(function (c) {
-    return '<button type="button" class="nav-btn" data-nav-shop-cat="' + c + '">' + c + '</button>';
+    return '<button type="button" data-nav-shop-cat="' + c + '">' + c + ' <span>4 products</span></button>';
   }).join("");
-  var mobileLinks = catLinks +
-    '<button type="button" class="nav-btn" data-nav="shop">Shop All</button>' +
-    '<button type="button" class="nav-btn" data-nav="about">About</button>' +
-    '<button type="button" class="nav-btn" data-nav="contact">Contact</button>';
+  var mobileLinks =
+    '<button type="button" data-nav="shop">Shop <span aria-hidden="true">&rsaquo;</span></button>' +
+    CATEGORIES.map(function (c) {
+      return '<button type="button" data-nav-shop-cat="' + c + '">' + c + ' <span aria-hidden="true">&rsaquo;</span></button>';
+    }).join("") +
+    '<button type="button" data-nav="about">About <span aria-hidden="true">&rsaquo;</span></button>' +
+    '<button type="button" data-nav="contact">Contact <span aria-hidden="true">&rsaquo;</span></button>' +
+    '<button type="button" data-nav="cart">Bag <span aria-hidden="true">&rsaquo;</span></button>';
   var searchDrop = "";
   if (searchOpen) {
     var results = headerQuery ? searchResults(headerQuery).slice(0, 5) : [];
@@ -510,21 +600,36 @@ function headerHtml() {
       (headerQuery ? items + '<button type="button" data-suggest-all>See all ' + searchResults(headerQuery).length + ' results</button>' : '<p style="margin:0.5rem;font-size:13px;color:var(--dim)">Try dumbbells, treadmill or plates.</p>') +
       '</div>';
   }
+  var accountDrop = "";
+  if (accountOpen) {
+    accountDrop = '<div class="account-drop fg-drop open" id="account-drop">' +
+      '<h3>Your Account</h3>' +
+      '<p>No customer account is needed. You can order as a guest and pay on delivery.</p>' +
+      '<button type="button" data-nav="cart">Your Bag</button>' +
+      '<button type="button" data-nav="contact">Contact Us</button>' +
+      '</div>';
+  }
   return '<header class="site-header"><div class="header-inner">' +
     '<div class="header-row">' +
-      '<button type="button" class="menu-btn" id="menu-btn" aria-label="' + (menuOpen ? "Close menu" : "Open menu") + '" aria-expanded="' + menuOpen + '"><span aria-hidden="true">' + (menuOpen ? "x" : "menu") + '</span></button>' +
-      '<nav class="header-nav-left" aria-label="Categories">' + catLinks + '</nav>' +
+      '<button type="button" class="burger-btn" id="menu-btn" aria-label="' + (menuOpen ? "Close menu" : "Open menu") + '" aria-expanded="' + menuOpen + '">' + svgIcon("burger") + '</button>' +
       '<button type="button" class="logo-btn" data-nav="home" aria-label="FitGear home">' + logoMark(34) + '<span class="logo-word">FIT<b>GEAR</b></span></button>' +
-      '<div class="header-nav-right">' +
-        '<button type="button" class="nav-btn desktop-only" data-nav="shop">Shop</button>' +
-        '<button type="button" class="nav-btn desktop-only" data-nav="about">About</button>' +
-        '<button type="button" class="nav-btn desktop-only" data-nav="contact">Contact</button>' +
+      '<nav class="header-nav-left" aria-label="Main">' +
+        '<button type="button" class="nav-btn" data-nav="shop">Shop</button>' +
+        '<span class="cat-menu"><button type="button" class="nav-btn" id="cat-btn" aria-haspopup="true" aria-expanded="' + catOpen + '">Categories &#9662;</button>' +
+        '<span class="cat-drop' + (catOpen ? " open" : "") + '" id="cat-drop">' + catLinks + '</span></span>' +
+        '<button type="button" class="nav-btn" data-nav="about">About</button>' +
+        '<button type="button" class="nav-btn" data-nav="contact">Contact</button>' +
+      '</nav>' +
+      '<div class="header-actions">' +
         '<div class="search-wrap">' +
-          '<button type="button" class="icon-btn" id="search-btn" aria-label="Search" aria-expanded="' + searchOpen + '">Search</button>' +
+          '<button type="button" class="icon-btn" id="search-btn" aria-label="Search" aria-expanded="' + searchOpen + '">' + svgIcon("search") + '</button>' +
           searchDrop +
         '</div>' +
-        '<a href="/admin.html" class="icon-btn" style="text-decoration:none;display:inline-flex;align-items:center" aria-label="Account and Admin Panel">Account</a>' +
-        '<button type="button" class="nav-btn bag-btn" data-nav="cart" aria-label="Your bag, ' + count + ' items">Bag' +
+        '<span class="account-wrap">' +
+          '<button type="button" class="icon-btn" id="account-btn" aria-label="Account" aria-expanded="' + accountOpen + '">' + svgIcon("account") + '</button>' +
+          accountDrop +
+        '</span>' +
+        '<button type="button" class="nav-btn bag-btn" data-nav="cart" aria-label="Your bag, ' + count + ' items">' + svgIcon("bag") + '<span class="bag-word">Bag</span>' +
           (count > 0 ? '<span class="bag-count">' + count + '</span>' : '') + '</button>' +
       '</div>' +
     '</div>' +
@@ -537,8 +642,7 @@ function footerHtml() {
     return '<button type="button" class="footer-link" data-nav-shop-cat="' + c + '">' + c + '</button>';
   }).join("") +
     '<button type="button" class="footer-link" data-nav="about">About</button>' +
-    '<button type="button" class="footer-link" data-nav="contact">Contact Us</button>' +
-    '<a class="footer-link" href="/admin.html">Admin Panel</a>';
+    '<button type="button" class="footer-link" data-nav="contact">Contact Us</button>';
   var news;
   if (subscribed) {
     news = '<p style="margin:0.75rem 0 0;font-size:14px;font-weight:500;color:var(--volt)" role="status">Thank you, you are on the list.</p>';
@@ -557,7 +661,7 @@ function footerHtml() {
     '<div><p style="margin:0 0 0.5rem;font-size:12px;letter-spacing:0.22em;text-transform:uppercase;color:var(--dim)">Newsletter</p>' +
       '<p style="margin:0;font-size:14px;line-height:1.6;color:var(--dim)">New equipment and training notes, sent occasionally.</p>' + news + '</div>' +
     '</div>' +
-    '<div style="border-top:1px solid var(--border);padding:1rem 0;text-align:center"><p class="font-display" style="margin:0;font-size:15px;letter-spacing:0.2em;color:var(--dim)">FITGEAR, BY INTERLINKZ</p></div>' +
+    '<div style="border-top:1px solid var(--border);padding:1rem 0;text-align:center"><p class="font-display" style="margin:0;font-size:15px;letter-spacing:0.2em;color:var(--dim)">FITGEAR, <a href="https://interlinkz.com" target="_blank" rel="noreferrer" style="color:var(--volt);text-decoration:none">BY INTERLINKZ</a></p></div>' +
   '</footer>';
 }
 
@@ -608,10 +712,32 @@ function wireHeader() {
   var headerEl = document.getElementById("site-header");
   wireNavIn(headerEl);
   var menuBtn = document.getElementById("menu-btn");
-  if (menuBtn) menuBtn.addEventListener("click", function () { menuOpen = !menuOpen; renderHeader(); });
+  if (menuBtn) menuBtn.addEventListener("click", function () {
+    menuOpen = !menuOpen;
+    accountOpen = false;
+    catOpen = false;
+    searchOpen = false;
+    renderHeader();
+  });
+  var catBtn = document.getElementById("cat-btn");
+  if (catBtn) catBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    catOpen = !catOpen;
+    accountOpen = false;
+    renderHeader();
+  });
+  var accountBtn = document.getElementById("account-btn");
+  if (accountBtn) accountBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    accountOpen = !accountOpen;
+    catOpen = false;
+    renderHeader();
+  });
   var searchBtn = document.getElementById("search-btn");
   if (searchBtn) searchBtn.addEventListener("click", function () {
     searchOpen = !searchOpen;
+    accountOpen = false;
+    catOpen = false;
     renderHeader();
     var input = document.getElementById("header-search-input");
     if (input) input.focus();
@@ -675,6 +801,8 @@ function wire() {
   });
   var sortSel = document.getElementById("sort-select");
   if (sortSel) sortSel.addEventListener("change", function () { shopState.sort = sortSel.value; render(); });
+  var catSel = document.getElementById("cat-sel");
+  if (catSel) catSel.addEventListener("change", function () { shopState.category = catSel.value; shopState.showAllMatches = false; render(); });
   var showAllCats = document.getElementById("show-all-cats");
   if (showAllCats) showAllCats.addEventListener("click", function () { shopState.showAllMatches = true; render(); });
   var showAllEmpty = document.getElementById("show-all-empty");
@@ -713,6 +841,18 @@ function wire() {
     el.addEventListener("click", function () { removeLine(el.getAttribute("data-remove")); });
   });
   /* Checkout */
+  document.querySelectorAll('input[name="payment"]').forEach(function (r) {
+    r.addEventListener("change", function () {
+      var cardField = document.getElementById("co-card-last4");
+      var refField = document.getElementById("co-pay-detail");
+      if (cardField) cardField.value = "";
+      if (refField) refField.value = "";
+      syncPayDetail();
+    });
+  });
+  var cardField = document.getElementById("co-card-last4");
+  if (cardField) cardField.addEventListener("input", function () { cardField.value = cardField.value.replace(/\D/g, "").slice(0, 4); });
+  syncPayDetail();
   var coForm = document.getElementById("checkout-form");
   if (coForm) coForm.addEventListener("submit", function (e) {
     e.preventDefault();
@@ -733,12 +873,20 @@ function wire() {
     var payment = "Cash on Delivery";
     var checked = coForm.querySelector('input[name="payment"]:checked');
     if (checked) payment = checked.value;
+    var paymentDetail = "";
+    if (payment === "Debit or Credit Card") {
+      paymentDetail = (document.getElementById("co-card-last4").value || "").trim();
+      if (!/^\d{4}$/.test(paymentDetail)) return fail("Please enter only the last 4 digits of your card.");
+    } else if (payment === "Bank Transfer" || payment === "JazzCash" || payment === "EasyPaisa") {
+      paymentDetail = (document.getElementById("co-pay-detail").value || "").trim();
+      if (paymentDetail.length < 3) return fail("Please enter the payment reference or transaction ID, or write: To be confirmed on call.");
+    }
     var notes = document.getElementById("co-notes").value.trim();
     var items = lines.map(function (l) { return { productId: l.productId, variant: "Standard", qty: l.qty }; });
-    fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ customerName: name, email: email, phone: phone, address: address, city: city, notes: notes, paymentMethod: payment, items: items }) })
+    fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ customerName: name, email: email, phone: phone, address: address, city: city, notes: notes, paymentMethod: payment, paymentDetail: paymentDetail, items: items }) })
       .then(function (r) { if (!r.ok) throw new Error("order"); return r.json(); })
       .then(function (saved) {
-        lastOrder = { orderNumber: saved.orderNumber, total: saved.total };
+        lastOrder = { orderNumber: saved.orderNumber, total: saved.total, paymentMethod: saved.paymentMethod || payment, paymentDetail: saved.paymentDetail || paymentDetail };
         try { storageSet("fitgear-last-order", JSON.stringify(lastOrder)); } catch (err2) {}
         cart = [];
         navigate({ page: "confirmation" });
@@ -828,6 +976,16 @@ function loadProducts() {
       render();
     });
 }
+
+/* Close the header dropdowns on a tap outside them. Attached once,
+   so it is not added again on every render. */
+document.addEventListener("click", function (e) {
+  var changed = false;
+  if (catOpen && !e.target.closest(".cat-menu")) { catOpen = false; changed = true; }
+  if (accountOpen && !e.target.closest(".account-wrap")) { accountOpen = false; changed = true; }
+  if (searchOpen && !e.target.closest(".search-wrap")) { searchOpen = false; headerQuery = ""; changed = true; }
+  if (changed) renderHeader();
+});
 
 try {
   var savedOrder = storageGet("fitgear-last-order");

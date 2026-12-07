@@ -66,18 +66,20 @@ function dashboard() {
     if (data.orders.length === 0) {
       body = '<p style="margin-top:1.5rem;font-size:15px;color:var(--dim)">No orders yet.</p>';
     } else {
-      body = '<div class="table-wrap"><table class="admin-table"><thead><tr><th>Order</th><th>Customer</th><th>Items</th><th>Total</th><th>Status</th></tr></thead><tbody>' +
+      body = '<div class="table-wrap"><table class="admin-table"><thead><tr><th>Order</th><th>Customer</th><th>Items</th><th>Total</th><th>Payment</th><th>Status</th></tr></thead><tbody>' +
         data.orders.map(function (o) {
           var items = o.items.map(function (it) {
             return esc(it.product_name) + " (" + esc(it.variant) + ", " + it.qty + ")";
           }).join("<br />");
+          var payment = esc(o.payment_method || "Cash on Delivery") +
+            (o.payment_detail ? "<br /><span style=\"color:var(--dim)\">" + esc(o.payment_detail) + "</span>" : "");
           var options = ["New", "Confirmed", "Dispatched", "Delivered", "Cancelled"].map(function (s) {
             return '<option value="' + s + '"' + (o.status === s ? " selected" : "") + ">" + s + "</option>";
           }).join("");
           return "<tr><td><strong>" + esc(o.order_number) + "</strong><br /><span style=\"color:var(--dim)\">" +
             esc(new Date(o.created_at).toLocaleDateString("en-PK")) + "</span></td><td>" +
             esc(o.customer_name) + "<br /><span style=\"color:var(--dim)\">" + esc(o.phone) + ", " + esc(o.city) + "</span></td><td>" +
-            items + "</td><td>" + money(o.total) + '</td><td><select class="field-input" data-order-status="' + o.id + '" aria-label="Status for ' + esc(o.order_number) + '">' + options + "</select></td></tr>";
+            items + "</td><td>" + money(o.total) + "</td><td>" + payment + '</td><td><select class="field-input" data-order-status="' + o.id + '" aria-label="Status for ' + esc(o.order_number) + '">' + options + "</select></td></tr>";
         }).join("") + "</tbody></table></div>";
     }
   } else if (tab === "messages") {
